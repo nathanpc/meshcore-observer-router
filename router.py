@@ -9,6 +9,8 @@ Author: Nathan Campos <hi@nathancampos.me>
 
 import time
 import yaml
+import pprint
+import os.path
 
 import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion, MQTTErrorCode
@@ -21,6 +23,8 @@ class Aggregator:
     def __init__(self):
         """Constructs the aggregator object and sets up the MQTT client."""
         self.client = mqtt.Client(CallbackAPIVersion.VERSION2)
+
+        # Set up MQTT client callbacks.
         self.client.on_connect = self._on_connect
         self.client.on_message = self._on_message
 
@@ -31,6 +35,13 @@ class Aggregator:
         err = self.client.connect(host, port, keepalive)
         if err != MQTTErrorCode.MQTT_ERR_SUCCESS:
             raise Exception('Failed to connect to aggregator broker')
+
+    def connect_with_config(self, config: dict):
+        """Connect to the aggregator broker using the configured settings."""
+        c = config['aggregator']
+        self.connect(host=c['host'], port=c['port'],
+                     username=c['auth']['username'] if 'auth' in c else None,
+                     password=c['auth']['password'] if 'auth' in c else None)
 
     def start(self):
         """Starts the MQTT client loop."""
@@ -54,11 +65,34 @@ class Aggregator:
         print(msg.topic+" "+str(msg.payload))
 
 
+def load_config(fname) -> dict | None:
+    """Loads the configuration file to be used by all objects. Returns None if
+    loading has failed."""
+
+    # Check if the file exists.
+    if not os.path.exists(fname):
+        print(f'error: configuration file {fname} does not exist.')
+        return None
+
+    # Load configuration from YAML file.
+    with open(fname, 'r') as stream:
+        try:
+            return yaml.safe_load(stream)
+        except yaml.YAMLError as e:
+            print(f'error: failed to load configuration file: {e}')
+            return None
+
+
 # Application's main entry point.
 if __name__ == '__main__':
+    # Load configuration.
+    config = load_config('config.yml')
+    if config == None:
+        exit(1)
+
     # Set up the aggregator and start up its work.
     aggregator = Aggregator()
-    aggregator.connect('127.0.0.1')
+    aggregator.connect_with_config(config)
     aggregator.start()
 
     # Now all we have to do is wait...
@@ -66,6 +100,7 @@ if __name__ == '__main__':
         while True:
             time.sleep(0.5)
     except KeyboardInterrupt:
+        print('stop requested by user.')
         pass
 
     # Stop everything and quit.

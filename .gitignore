@@ -1,3 +1,6 @@
+# Private files.
+config.yml
+
 # Misc.
 .DS_Store
 ~*
