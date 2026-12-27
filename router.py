@@ -9,19 +9,77 @@ Author: Nathan Campos <hi@nathancampos.me>
 
 import time
 import yaml
+import json
 import pprint
 import os.path
 
+from termcolor import colored
+
 import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion, MQTTErrorCode
+
+from meshcoredecoder import MeshCoreDecoder
+
+
+class Router:
+    """Routes packets to multiple public collectors."""
+
+    def __init__(self, local_rpts: list[str]):
+        """Constructs the packet router object. Takes in a list of our own
+        repeaters, used to detect local packets."""
+        self.local_rpts = self._build_repeaters_list(local_rpts)
+        print(f'local repeaters: {pprint.pformat(self.local_rpts)}')
+
+    def is_packet_local(self, pkt: str):
+        """Determines if the JSON received from the aggregator broker contains
+        an packet that was sent by uslocally  and should thus be ignored from
+        publishing to public collectors since it may never have been heard."""
+        # Decode the packet and get its path and hash size.
+        packet = MeshCoreDecoder.decode(json.loads(pkt)['raw'])
+        hash_size = packet.path_hash_size
+        path = packet.path
+
+        # No path provided.
+        if path == None:
+            print(colored('warn:', 'yellow') + ' packet with no path: ' + \
+                    pprint.pformat(packet.to_dict()))
+            return True
+
+        # Pop our own repeaters from the end of the path list.
+        while len(path) > 0 and path[-1] in self.local_rpts[hash_size - 1]:
+            path.pop()
+
+        return len(path) == 0
+
+    def publish(self, topic: str, msg: str):
+        """Publishes a message to all public collectors."""
+        print(f'PUBLISH: [{topic}] {msg}')
+
+    @staticmethod
+    def _build_repeaters_list(rpts: list[str]) -> list[list[str]]:
+        """Builds a cache of our repeaters list with values for 1-byte, 2-byte,
+        and 3-byte hashes."""
+        hashes = []
+
+        # Create a list for every hash size possibility.
+        for byte in [1, 2, 3]:
+            bhash = []
+            for r in rpts:
+                bhash.append(r[0:byte * 2].upper())
+
+            # Add the hash list to our hashes array.
+            hashes.append(bhash)
+
+        return hashes
 
 
 class Aggregator:
     """Responsible for aggregating all MeshCore messages in a single place for
     us to later route to other brokers."""
 
-    def __init__(self):
+    def __init__(self, router: Router):
         """Constructs the aggregator object and sets up the MQTT client."""
+        self.router = router
         self.client = mqtt.Client(CallbackAPIVersion.VERSION2)
 
         # Set up MQTT client callbacks.
@@ -59,19 +117,29 @@ class Aggregator:
         print(f'connected to aggregator broker ({reason_code})')
         self.client.subscribe('meshcore/#')  # Subscribe to MeshCore messages.
 
-    def _on_message(self, client, userdata, msg):
+    def _on_message(self, client: mqtt.Client, userdata: any,
+                    msg: mqtt.MQTTMessage):
         """Event handler that's called whenever we have a new message from the
         MQTT broker."""
-        print(msg.topic+" "+str(msg.payload))
+        # Only republish packets that aren't directly ours.
+        if (msg.topic.endswith('/packets') and
+            self.router.is_packet_local(msg.payload)):
+            # This packet came from within our QTH.
+            print(colored('ignored packet:', 'yellow') + f' {msg.payload}')
+        else:
+            # Packet heard from the outside of our QTH.
+            print(colored('published packet:', 'cyan') + f' {msg.payload}')
+            self.router.publish(msg.topic, msg.payload)
 
 
-def load_config(fname) -> dict | None:
+def load_config(fname: str) -> dict | None:
     """Loads the configuration file to be used by all objects. Returns None if
     loading has failed."""
 
     # Check if the file exists.
     if not os.path.exists(fname):
-        print(f'error: configuration file {fname} does not exist.')
+        print(colored('error:', 'red') + f' configuration file {fname} ' + \
+                'does not exist.')
         return None
 
     # Load configuration from YAML file.
@@ -79,7 +147,8 @@ def load_config(fname) -> dict | None:
         try:
             return yaml.safe_load(stream)
         except yaml.YAMLError as e:
-            print(f'error: failed to load configuration file: {e}')
+            print(colored('error:', 'red') + ' failed to load ' + \
+                    f'configuration file: {e}')
             return None
 
 
@@ -90,8 +159,11 @@ if __name__ == '__main__':
     if config == None:
         exit(1)
 
+    # Set up the packet router.
+    router = Router(config['local_repeaters'])
+
     # Set up the aggregator and start up its work.
-    aggregator = Aggregator()
+    aggregator = Aggregator(router)
     aggregator.connect_with_config(config)
     aggregator.start()
 
@@ -105,4 +177,3 @@ if __name__ == '__main__':
 
     # Stop everything and quit.
     aggregator.stop()
-
