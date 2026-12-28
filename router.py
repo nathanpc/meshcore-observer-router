@@ -73,63 +73,93 @@ class Router:
         return hashes
 
 
-class Aggregator:
-    """Responsible for aggregating all MeshCore messages in a single place for
-    us to later route to other brokers."""
+class BrokerConnection:
+    """Manages the connection with an MQTT broker."""
 
-    def __init__(self, router: Router):
-        """Constructs the aggregator object and sets up the MQTT client."""
-        self.router = router
+    def __init__(self, name: str):
+        """Constructs the connection object and sets up the MQTT client with a
+        specific name to keep track of multiple connections."""
+        self.name = name
         self.client = mqtt.Client(CallbackAPIVersion.VERSION2)
 
         # Set up MQTT client callbacks.
         self.client.on_connect = self._on_connect
         self.client.on_disconnect = self._on_disconnect
-        self.client.on_message = self._on_message
 
-    def connect(self, host: str, port: int = 1883, keepalive: int = 60,
+    def connect_simple(self, host: str, port: int = 1883, keepalive: int = 60,
                 username: str | None = None, password: str| None = None):
-        """Connects to the aggregator broker."""
+        """Connects to the MQTT broker using simple username and password
+        authentication method."""
         self.client.username_pw_set(username, password)
         err = self.client.connect(host, port, keepalive)
         if err != MQTTErrorCode.MQTT_ERR_SUCCESS:
-            raise Exception('Failed to connect to aggregator broker')
+            raise Exception(f'Failed to connect to {self.name} broker @ {host}')
 
-    def connect_with_config(self, config: dict):
-        """Connect to the aggregator broker using the configured settings."""
-        c = config['aggregator']
-        self.connect(host=c['host'], port=c['port'],
-                     username=c['auth']['username'] if 'auth' in c else None,
-                     password=c['auth']['password'] if 'auth' in c else None)
+    def connect_with_config(self, broker_config: dict):
+        """Connect to the MQTT broker using the configured settings."""
+        c = broker_config
+
+        # Should we switch to another transport other than TCP?
+        if 'transport' in c and c['transport'] != 'tcp':
+            self.client.transport = c['transport']
+
+        # Should we use TLS encryption?
+        if 'tls' in c and c['tls']:
+            self.client.tls_set()
+
+        # Connect to broker.
+        if 'auth' in c:
+            # Authentication mechanism provided.
+            if c['auth']['type'] == 'jwt':
+                # TODO: Implement JWT authentication.
+                pass
+            else:
+                # Username and password authentication.
+                self.connect_simple(host=c['host'], port=c['port'],
+                                    username=c['auth']['username'],
+                                    password=c['auth']['password'])
+        else:
+            # No authentication required for the connection.
+            self.connect_simple(c['host'], c['port'])
 
     def disconnect(self):
-        """Disconnects from the aggregator broker."""
+        """Disconnects from the MQTT broker."""
         if self.client.is_connected():
+            print(f'disconnecting from {self.name}...')
             self.client.disconnect()
 
     def start(self):
         """Starts the MQTT client loop."""
-        print('aggregator client loop starting...')
         self.client.loop_start()
 
     def stop(self):
         """Stops the MQTT client loop."""
-        print('aggregator client loop stopping...')
         self.disconnect()
         self.client.loop_stop()
 
     def _on_connect(self, client, userdata, flags, reason_code, properties):
         """Event handler that's called whenever we have connected to an MQTT
         broker successfully. Subscribes to all MeshCore messages."""
-        print(colored('connected', 'green') + ' to aggregator broker ' + \
+        print(colored('connected', 'green') + ' to {self.name} broker ' + \
                 f'({reason_code})')
         self.client.subscribe('meshcore/#')  # Subscribe to MeshCore messages.
 
     def _on_disconnect(self, client, userdata, flags, reason_code, properties):
         """Event handler that's called whenever we disconnect from an MQTT
         broker, intentionally or otherwise."""
-        print(colored('disconnected', 'red') + ' from aggregator: ' + \
+        print(colored('disconnected', 'red') + f' from {self.name} broker: ' + \
                 reason_code.getName())
+
+
+class Aggregator(BrokerConnection):
+    """Responsible for aggregating all MeshCore messages in a single place for
+    us to later route to other brokers."""
+
+    def __init__(self, router: Router):
+        """Constructs the aggregator object and sets up the MQTT client."""
+        super().__init__('aggregator')
+        self.router = router
+        self.client.on_message = self._on_message
 
     def _on_message(self, client: mqtt.Client, userdata: any,
                     msg: mqtt.MQTTMessage):
@@ -178,7 +208,7 @@ if __name__ == '__main__':
 
     # Set up the aggregator and start up its work.
     aggregator = Aggregator(router)
-    aggregator.connect_with_config(config)
+    aggregator.connect_with_config(config['aggregator'])
     aggregator.start()
 
     # Now all we have to do is wait...
