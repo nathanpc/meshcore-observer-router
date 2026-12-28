@@ -84,6 +84,7 @@ class Aggregator:
 
         # Set up MQTT client callbacks.
         self.client.on_connect = self._on_connect
+        self.client.on_disconnect = self._on_disconnect
         self.client.on_message = self._on_message
 
     def connect(self, host: str, port: int = 1883, keepalive: int = 60,
@@ -101,6 +102,11 @@ class Aggregator:
                      username=c['auth']['username'] if 'auth' in c else None,
                      password=c['auth']['password'] if 'auth' in c else None)
 
+    def disconnect(self):
+        """Disconnects from the aggregator broker."""
+        if self.client.is_connected():
+            self.client.disconnect()
+
     def start(self):
         """Starts the MQTT client loop."""
         print('aggregator client loop starting...')
@@ -109,13 +115,21 @@ class Aggregator:
     def stop(self):
         """Stops the MQTT client loop."""
         print('aggregator client loop stopping...')
+        self.disconnect()
         self.client.loop_stop()
 
     def _on_connect(self, client, userdata, flags, reason_code, properties):
         """Event handler that's called whenever we have connected to an MQTT
         broker successfully. Subscribes to all MeshCore messages."""
-        print(f'connected to aggregator broker ({reason_code})')
+        print(colored('connected', 'green') + ' to aggregator broker ' + \
+                f'({reason_code})')
         self.client.subscribe('meshcore/#')  # Subscribe to MeshCore messages.
+
+    def _on_disconnect(self, client, userdata, flags, reason_code, properties):
+        """Event handler that's called whenever we disconnect from an MQTT
+        broker, intentionally or otherwise."""
+        print(colored('disconnected', 'red') + ' from aggregator: ' + \
+                reason_code.getName())
 
     def _on_message(self, client: mqtt.Client, userdata: any,
                     msg: mqtt.MQTTMessage):
