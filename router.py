@@ -20,6 +20,7 @@ from paho.mqtt.enums import CallbackAPIVersion, MQTTErrorCode
 
 from meshcoredecoder import MeshCoreDecoder
 
+import auth_token
 
 class Router:
     """Routes packets to multiple public collectors."""
