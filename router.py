@@ -36,16 +36,35 @@ class BrokerConnection:
         self.client.on_connect = self._on_connect
         self.client.on_disconnect = self._on_disconnect
 
+    def connect(self, host: str, port: int = 1883, keepalive: int = 60):
+        err = self.client.connect(host, port, keepalive)
+        if err != MQTTErrorCode.MQTT_ERR_SUCCESS:
+            raise Exception(f'Failed to connect to {self.name} broker @ {host}')
+
     def connect_simple(self, host: str, port: int = 1883, keepalive: int = 60,
                 username: str | None = None, password: str| None = None):
         """Connects to the MQTT broker using simple username and password
         authentication method."""
         self.client.username_pw_set(username, password)
-        err = self.client.connect(host, port, keepalive)
-        if err != MQTTErrorCode.MQTT_ERR_SUCCESS:
-            raise Exception(f'Failed to connect to {self.name} broker @ {host}')
+        self.connect(host, port, keepalive)
 
-    def connect_with_config(self, broker_config: dict):
+    def connect_jwt(self, host: str, port: int, public_key: str,
+                    private_key: str, expiry_secs: int = 3600,
+                    audience: str | None = None, keepalive: int = 60):
+        """Connects to the MQTT broker using the convoluted JWT authentication
+        method."""
+        # Build up the JWT.
+        claims = {}
+        if audience is not None:
+            claims['aud'] = audience
+        jwt = auth_token.create_auth_token(public_key, private_key, expiry_secs,
+                                           **claims)
+
+        # Connect to broker.
+        self.connect_simple(host, port, keepalive, f'v1_{public_key}', jwt)
+
+    def connect_with_config(self, broker_config: dict,
+                            observer_config: dict | None = None):
         """Connect to the MQTT broker using the configured settings."""
         c = broker_config
 
@@ -61,8 +80,20 @@ class BrokerConnection:
         if 'auth' in c:
             # Authentication mechanism provided.
             if c['auth']['type'] == 'jwt':
-                # TODO: Implement JWT authentication.
-                pass
+                # JWT authentication.
+                oc = observer_config
+                if oc is None:
+                    raise ValueError('observer_config is required when ' + \
+                            'authenticating using JWT')
+
+                # Connect to the broker using JWT authentication.
+                params = {}
+                if 'expiry' in c['auth']:
+                    params['expiry_secs'] = c['auth']['expiry']
+                if 'audience' in c['auth']:
+                    params['audience'] = c['auth']['audience']
+                self.connect_jwt(c['host'], c['port'], oc['keys']['public'],
+                                 oc['keys']['private'], **params)
             else:
                 # Username and password authentication.
                 self.connect_simple(host=c['host'], port=c['port'],
