@@ -31,14 +31,19 @@ class BrokerConnection:
         """Constructs the connection object and sets up the MQTT client with a
         specific name to keep track of multiple connections."""
         self.name = name
-        self.client = mqtt.Client(CallbackAPIVersion.VERSION2)
         self._onconn_subscribe = subscribe
+        self.client = mqtt.Client(CallbackAPIVersion.VERSION2,
+                                  reconnect_on_failure=False)
+        self.host: str | None = None
+        self.port: int = 1883
 
         # Set up MQTT client callbacks.
         self.client.on_connect = self._on_connect
         self.client.on_disconnect = self._on_disconnect
 
     def connect(self, host: str, port: int = 1883, keepalive: int = 60):
+        self.host = host
+        self.port = port
         err = self.client.connect(host, port, keepalive)
         if err != MQTTErrorCode.MQTT_ERR_SUCCESS:
             raise Exception(f'Failed to connect to {self.name} broker @ {host}')
@@ -105,6 +110,10 @@ class BrokerConnection:
             # No authentication required for the connection.
             self.connect_simple(c['host'], c['port'])
 
+    def reconnect(self):
+        """Reconnects to the MQTT broker using the cached credentials."""
+        self.connect(self.host, self.port)
+
     def disconnect(self):
         """Disconnects from the MQTT broker."""
         if self.client.is_connected():
@@ -138,6 +147,10 @@ class BrokerConnection:
         broker, intentionally or otherwise."""
         print(colored('disconnected', 'red') + f' from {self.name} broker: ' + \
                 reason_code.getName())
+
+        # Reconnect to broker if the disconnect was unintended.
+        if reason_code.is_failure:
+            self.reconnect()
 
 
 class Observer:
