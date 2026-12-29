@@ -27,11 +27,12 @@ import auth_token
 class BrokerConnection:
     """Manages the connection with an MQTT broker."""
 
-    def __init__(self, name: str):
+    def __init__(self, name: str, subscribe: list[str] = []):
         """Constructs the connection object and sets up the MQTT client with a
         specific name to keep track of multiple connections."""
         self.name = name
         self.client = mqtt.Client(CallbackAPIVersion.VERSION2)
+        self._onconn_subscribe = subscribe
 
         # Set up MQTT client callbacks.
         self.client.on_connect = self._on_connect
@@ -125,10 +126,12 @@ class BrokerConnection:
 
     def _on_connect(self, client, userdata, flags, reason_code, properties):
         """Event handler that's called whenever we have connected to an MQTT
-        broker successfully. Subscribes to all MeshCore messages."""
+        broker successfully. Automatically subscribes to all topics passed to
+        the constructor."""
         print(colored('connected', 'green') + f' to {self.name} broker ' + \
                 f'({reason_code})')
-        self.client.subscribe('meshcore/#')  # Subscribe to MeshCore messages.
+        for topic in self._onconn_subscribe:
+            self.client.subscribe(topic)
 
     def _on_disconnect(self, client, userdata, flags, reason_code, properties):
         """Event handler that's called whenever we disconnect from an MQTT
@@ -296,7 +299,7 @@ class Aggregator(BrokerConnection):
 
     def __init__(self, router: Router):
         """Constructs the aggregator object and sets up the MQTT client."""
-        super().__init__('aggregator')
+        super().__init__('aggregator', ['meshcore/#'])
         self.router = router
         self.client.on_message = self._on_message
 
