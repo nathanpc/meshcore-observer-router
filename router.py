@@ -11,6 +11,7 @@ import time
 import yaml
 import json
 import pprint
+import base64
 import hashlib
 import os.path
 
@@ -19,16 +20,16 @@ from termcolor import colored
 import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion, MQTTErrorCode
 
-from meshcoredecoder import MeshCoreDecoder
+from ed25519_orlp import ed25519_sign, ed25519_verify
 
-import auth_token
+from meshcoredecoder import MeshCoreDecoder
 
 
 class JWTCredentials:
     """JWT-based credentials manager."""
 
     def __init__(self, public_key: str, private_key: str,
-                 expiry_secs: int | None = 3600, audience: str | None = None):
+                 expiry_secs: int | None = None, audience: str | None = None):
         """Constructs the JWT-based credentials object."""
         self.public_key = public_key
         self.private_key = private_key
@@ -46,8 +47,67 @@ class JWTCredentials:
         if self.audience is not None:
             claims['aud'] = self.audience
 
-        return auth_token.create_auth_token(self.public_key, self.private_key,
-                                            self.expiry_secs, **claims)
+        return self.create_token(self.public_key, self.private_key,
+                                 self.expiry_secs, **claims)
+
+    @staticmethod
+    def create_token(public_key_hex: str, private_key_hex: str,
+                     expiry_seconds: int | None = None, **claims: any) -> str:
+        """
+        Create a JWT-style auth token for MeshCore MQTT authentication
+        Source: https://github.com/Cisien/meshcoretomqtt/blob/main/auth_token.py
+
+        Args:
+            public_key_hex: 32-byte public key in MeshCore format
+            private_key_hex: 64-byte private key in MeshCore hex format
+            expiry_seconds: Token expiry time in seconds (default 24 hours)
+            **claims: Additional JWT claims (aud="mqtt.example.com", exp=3600)
+
+        Returns:
+            JWT-style token string
+        """
+        try:
+            # Normalize keys
+            pubkey_bytes = bytes.fromhex(public_key_hex)
+            prvkey_bytes = bytes.fromhex(private_key_hex)
+
+            # Check key lengths for good measure.
+            if len(pubkey_bytes) != 32:
+                raise ValueError('Public key must be 32 bytes, got ' + \
+                        f'{len(pubkey_bytes)}')
+            if len(prvkey_bytes) != 64:
+                raise ValueError('Private key must be 64 bytes, got ' + \
+                        f'{len(prvkey_bytes)}')
+
+            # Create header and payload.
+            header = {'alg': 'Ed25519', 'typ': 'JWT'}
+            iat = int(time.time())
+            if expiry_seconds is not None:
+                claims['exp'] = iat + expiry_seconds
+            payload = {'publicKey': public_key_hex.upper(), 'iat': iat}
+            payload.update(claims)
+
+            # Encode header and payload to JSON (no spaces to match Node.js)
+            header_json = json.dumps(header, separators=(',', ':'))
+            payload_json = json.dumps(payload, separators=(',', ':'))
+
+            # Base64url encode
+            header_encoded = base64.urlsafe_b64encode(
+                    header_json.encode('utf-8')).rstrip(b'=').decode('utf-8')
+            payload_encoded = base64.urlsafe_b64encode(
+                    payload_json.encode('utf-8')).rstrip(b'=').decode('utf-8')
+
+            # Signing input: header.payload
+            signing_input = f'{header_encoded}.{payload_encoded}'
+
+            # Sign the input
+            signature_bytes = ed25519_sign(signing_input.encode('utf-8'),
+                                           pubkey_bytes, prvkey_bytes)
+            signature_hex = signature_bytes.hex().upper()
+
+            return f'{signing_input}.{signature_hex}'
+        except Exception as e:
+            raise Exception(f'Failed to generate auth token: {str(e)}')
 
 
 class BrokerConnection:
