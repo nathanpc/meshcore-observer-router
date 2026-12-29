@@ -1,5 +1,6 @@
 # Private files.
 config.yml
+docker-compose.yml
 
 # Misc.
 .DS_Store
