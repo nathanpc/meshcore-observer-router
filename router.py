@@ -24,6 +24,32 @@ from meshcoredecoder import MeshCoreDecoder
 import auth_token
 
 
+class JWTCredentials:
+    """JWT-based credentials manager."""
+
+    def __init__(self, public_key: str, private_key: str,
+                 expiry_secs: int | None = 3600, audience: str | None = None):
+        """Constructs the JWT-based credentials object."""
+        self.public_key = public_key
+        self.private_key = private_key
+        self.expiry_secs = expiry_secs
+        self.audience = audience
+
+    def username(self):
+        """Gets the username for the MQTT broker authentication."""
+        return f'v1_{self.public_key}'
+
+    def password(self):
+        """Generates the JWT password token for the MQTT broker
+        authentication."""
+        claims = {}
+        if self.audience is not None:
+            claims['aud'] = self.audience
+
+        return auth_token.create_auth_token(self.public_key, self.private_key,
+                                            self.expiry_secs, **claims)
+
+
 class BrokerConnection:
     """Manages the connection with an MQTT broker."""
 
@@ -34,6 +60,7 @@ class BrokerConnection:
         self._onconn_subscribe = subscribe
         self.client = mqtt.Client(CallbackAPIVersion.VERSION2,
                                   reconnect_on_failure=False)
+        self.jwt_credentials: JWTCredentials | None = None
         self.host: str | None = None
         self.port: int = 1883
 
@@ -52,23 +79,17 @@ class BrokerConnection:
                 username: str | None = None, password: str| None = None):
         """Connects to the MQTT broker using simple username and password
         authentication method."""
+        self.jwt_credentials: JWTCredentials = None
         self.client.username_pw_set(username, password)
         self.connect(host, port, keepalive)
 
-    def connect_jwt(self, host: str, port: int, public_key: str,
-                    private_key: str, expiry_secs: int = 3600,
-                    audience: str | None = None, keepalive: int = 60):
+    def connect_jwt(self, host: str, port: int, creds: JWTCredentials,
+                    keepalive: int = 60):
         """Connects to the MQTT broker using the convoluted JWT authentication
         method."""
-        # Build up the JWT.
-        claims = {}
-        if audience is not None:
-            claims['aud'] = audience
-        jwt = auth_token.create_auth_token(public_key, private_key, expiry_secs,
-                                           **claims)
-
-        # Connect to broker.
-        self.connect_simple(host, port, keepalive, f'v1_{public_key}', jwt)
+        self.jwt_credentials = creds
+        self.refresh_auth_token()
+        self.connect(host, port, keepalive)
 
     def connect_with_config(self, broker_config: dict,
                             observer_config: dict | None = None):
@@ -88,19 +109,18 @@ class BrokerConnection:
             # Authentication mechanism provided.
             if c['auth']['type'] == 'jwt':
                 # JWT authentication.
-                oc = observer_config
-                if oc is None:
-                    raise ValueError('observer_config is required when ' + \
-                            'authenticating using JWT')
+                if observer_config is None:
+                    raise ValueError('observer_config parameter is required' + \
+                            ' when authenticating using JWT')
 
                 # Connect to the broker using JWT authentication.
-                params = {}
+                keys = observer_config['keys']
+                jwt = JWTCredentials(keys['public'], keys['private'])
                 if 'expiry' in c['auth']:
-                    params['expiry_secs'] = c['auth']['expiry']
+                    jwt.expiry_secs = c['auth']['expiry']
                 if 'audience' in c['auth']:
-                    params['audience'] = c['auth']['audience']
-                self.connect_jwt(c['host'], c['port'], oc['keys']['public'],
-                                 oc['keys']['private'], **params)
+                    jwt.audience = c['auth']['audience']
+                self.connect_jwt(c['host'], c['port'], jwt)
             else:
                 # Username and password authentication.
                 self.connect_simple(host=c['host'], port=c['port'],
@@ -134,6 +154,11 @@ class BrokerConnection:
         """Publishes a message to the MQTT broker."""
         return self.client.publish(topic, payload, retain=retain)
 
+    def refresh_auth_token(self):
+        """Refreshes the authentication token in case of JWT authentication."""
+        self.client.username_pw_set(self.jwt_credentials.username(),
+                                    self.jwt_credentials.password())
+
     def _on_connect(self, client, userdata, flags, reason_code, properties):
         """Event handler that's called whenever we have connected to an MQTT
         broker successfully. Automatically subscribes to all topics passed to
@@ -151,6 +176,12 @@ class BrokerConnection:
 
         # Reconnect to broker if the disconnect was unintended.
         if reason_code.is_failure:
+            # Refresh authentication token if required.
+            if self.jwt_credentials is not None:
+                self.refresh_auth_token()
+                print(f'refreshed authentication token for {self.name}')
+
+            # Reconnect using the cached information.
             self.reconnect()
 
 
