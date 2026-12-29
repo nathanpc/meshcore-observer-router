@@ -5,14 +5,41 @@ single broker and routing their MQTT packets to multiple online collectors, all
 while filtering your own messages that have only been repeated by your own
 repeaters and listened by no one.
 
-## Configuration
+## Deployment
+
+Deploying the application is extremely simple and can be done manually or using
+Docker containers.
+
+If you wish to deploy this application manually, all that's required is the
+installation of all Python requirements and the creation of `config.yml`
+according to the [configuration section below](#configuration):
+
+```sh
+pip install -r requirements.txt
+vim config.yml
+python3 router.py
+```
+
+For deployment using Docker, it's recommended to use a `docker-compose.yml`
+file, such as the one in the example below:
+
+```yaml
+services:
+  router:
+    image: ghcr.io/nathanpc/meshcore-observer-router:main
+    container_name: 'meshcore-observer-router'
+    restart: unless-stopped
+    volumes:
+      - './config.yml:/app/config.yml'
+```
+
+### Configuration
 
 In order to configure the router you must create a `config.yml` file in the same
 directory as the project. The configuration itself is very simple and
 straightforward, here's an example:
 
 ```yaml
----
 aggregator:
   transport: tcp
   host: 127.0.0.1
