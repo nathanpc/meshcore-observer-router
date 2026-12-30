@@ -374,6 +374,16 @@ class Router:
                     pprint.pformat(packet.to_dict()))
             return True
 
+        # No hash size provided, try to infer it.
+        if hash_size is None:
+            # Infer hash size from path.
+            if len(path) > 0:
+                hash_size = round(len(path[0]) / 2)
+            else:
+                print(colored('warn:', 'yellow') + ' packet with no hash ' + \
+                        'size: ' + pprint.pformat(packet.to_dict()))
+                return True
+
         # Pop our own repeaters from the end of the path list.
         while len(path) > 0 and path[-1] in self.local_rpts[hash_size - 1]:
             path.pop()
