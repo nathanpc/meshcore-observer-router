@@ -128,12 +128,33 @@ class BrokerConnection:
         self.client.on_connect = self._on_connect
         self.client.on_disconnect = self._on_disconnect
 
-    def connect(self, host: str, port: int = 1883, keepalive: int = 60):
+    def connect(self, host: str, port: int = 1883, keepalive: int = 60,
+                retry: int = 5):
+        """Connects to an MQTT broker. All other connection parameters should be
+        set before calling this method."""
+        # Cache host and port for reconnection attempts upon disconnection.
         self.host = host
         self.port = port
-        err = self.client.connect(host, port, keepalive)
-        if err != MQTTErrorCode.MQTT_ERR_SUCCESS:
-            raise Exception(f'Failed to connect to {self.name} broker @ {host}')
+
+        try:
+            # Try to connect to the MQTT broker.
+            err = self.client.connect(host, port, keepalive)
+            if err != MQTTErrorCode.MQTT_ERR_SUCCESS:
+                raise RuntimeError(f'Failed to connect to {self.name} ' + \
+                        f'broker @ {host}: ({err}) {mqtt.error_string(err)}')
+        except Exception as e:
+            # Inform the user of the error.
+            print(colored('error:', 'red') + f' {e}')
+
+            # Retry the connection if possible.
+            if retry > 0:
+                # Wait for a second, be polite to the broker.
+                retry -= 1
+                time.sleep(1)
+
+                # Retry the connection.
+                print(f'reconnecting to {self.name} broker... {retry}')
+                self.connect(host, port, keepalive, retry)
 
     def connect_simple(self, host: str, port: int = 1883, keepalive: int = 60,
                 username: str | None = None, password: str| None = None):
@@ -190,9 +211,9 @@ class BrokerConnection:
             # No authentication required for the connection.
             self.connect_simple(c['host'], c['port'])
 
-    def reconnect(self):
+    def reconnect(self, retry: int = 5):
         """Reconnects to the MQTT broker using the cached credentials."""
-        self.connect(self.host, self.port)
+        self.connect(self.host, self.port, retry=retry)
 
     def disconnect(self):
         """Disconnects from the MQTT broker."""
@@ -242,7 +263,7 @@ class BrokerConnection:
                 print(f'refreshed authentication token for {self.name}')
 
             # Reconnect using the cached information.
-            self.reconnect()
+            self.reconnect(10)
 
 
 class Observer:
