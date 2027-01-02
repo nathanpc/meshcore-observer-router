@@ -5,6 +5,11 @@ single broker and routing their MQTT packets to multiple online collectors, all
 while filtering your own messages that have only been repeated by your own
 repeaters and listened by no one.
 
+This tool is designed to be extremely simple, contained within a single script
+(`router.py`), and to [do one thing and do it well](https://en.wikipedia.org/wiki/Unix_philosophy#Do_One_Thing_and_Do_It_Well).
+It will receive packets from your own MQTT broker and forward them to as many
+collectors as you want.
+
 ## Deployment
 
 Deploying the application is extremely simple and can be done manually or using
