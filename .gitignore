@@ -1,5 +1,5 @@
 # Private files.
-config.yml
+*config*.yml
 docker-compose.yml
 
 # Misc.
